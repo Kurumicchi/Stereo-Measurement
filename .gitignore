@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.py[cod]
+.env
+
+# Generated calibration outputs (recreate from your own lab captures)
+data/calibration_results/
+data/disparity_results/
+data/results/
+
+
+test.py
