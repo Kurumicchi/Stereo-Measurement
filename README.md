@@ -83,7 +83,7 @@ data/calibration_results/stereo_calibration.npz
 ## Evaluation
 
 <p align="center">
-    <img src="data\results\result.png" width="600">
+    <img src="data\result.png" width="600">
 </p>
 
 Hasil pengukuran dapat dibandingkan dengan ukuran sebenarnya menggunakan penggaris atau meteran.
