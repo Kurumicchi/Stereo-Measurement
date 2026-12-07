@@ -7,7 +7,7 @@ __pycache__/
 data/calibration_results/
 data/disparity_results/
 data/results/
-
+data/videos/
 
 test.py
 
