@@ -16,13 +16,13 @@ CALIBRATION_RESULTS_DIR = DATA_DIR / "calibration_results"
 STEREO_LEFT_IMAGES_DIR = CALIBRATION_IMAGES_DIR / "stereo_left"
 STEREO_RIGHT_IMAGES_DIR = CALIBRATION_IMAGES_DIR / "stereo_right"
 
+# ========================= CALIBRATION =========================
+
 STEREO_CALIBRATION_FILE = (
     CALIBRATION_RESULTS_DIR / "stereo_calibration.npz"
 )
 
-RECTIFICATION_FILE = (
-    CALIBRATION_RESULTS_DIR / "rectification_maps.npz"
-)
+RECTIFICATION_FILE = STEREO_CALIBRATION_FILE
 
 # ========================= DISPARITY =========================
 

@@ -74,14 +74,6 @@ def measure_dimensions(points_3d):
     }
 
 def measure_region(points_3d, percentile=1.0):
-    """
-    Measure a selected image region using reconstructed 3D points.
-
-    The percentile range reduces the influence of a small number of
-    foreground/background disparity outliers. Coordinates and dimensions
-    are returned in centimeters, assuming Q was generated with a baseline
-    expressed in millimeters.
-    """
     if not 0 <= percentile < 50:
         raise ValueError("percentile must be in the range [0, 50).")
 

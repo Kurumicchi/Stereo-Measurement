@@ -29,23 +29,15 @@ def load_camera_calibration(calibration_file):
         }
 
 
+
 def calibrate_stereo(
     left_image_dir,
     right_image_dir,
-    left_calibration_file,
-    right_calibration_file,
-    output_file
+    left_calibration,
+    right_calibration
 ):
     left_image_dir = Path(left_image_dir)
     right_image_dir = Path(right_image_dir)
-    output_file = Path(output_file)
-
-    left_calibration = load_camera_calibration(
-        left_calibration_file
-    )
-    right_calibration = load_camera_calibration(
-        right_calibration_file
-    )
 
     camera_matrix_left = left_calibration["camera_matrix"]
     dist_coeffs_left = left_calibration["distortion_coefficients"]
@@ -60,7 +52,6 @@ def calibrate_stereo(
             "Left and right camera calibration image sizes differ."
         )
 
-    # Find matching image filenames
     image_extensions = {".jpg", ".jpeg", ".png", ".bmp"}
 
     left_images = {
@@ -84,16 +75,13 @@ def calibrate_stereo(
             "No matching stereo image pairs found."
         )
 
-    # Prepare point collections
     object_points_list = []
     image_points_left = []
     image_points_right = []
 
     board_object_points = create_object_points()
 
-    # Process synchronized image pairs
     for filename in common_names:
-
         left_image = cv2.imread(str(left_images[filename]))
         right_image = cv2.imread(str(right_images[filename]))
 
@@ -114,29 +102,18 @@ def calibrate_stereo(
             print(f"[SKIP] Unexpected image resolution: {filename}")
             continue
 
-        _, corners_left, found_left = detect_chessboard(
-            left_image
-        )
-
-        _, corners_right, found_right = detect_chessboard(
-            right_image
-        )
+        _, corners_left, found_left = detect_chessboard(left_image)
+        _, corners_right, found_right = detect_chessboard(right_image)
 
         if found_left and found_right:
-
-            object_points_list.append(
-                board_object_points.copy()
-            )
-
+            object_points_list.append(board_object_points.copy())
             image_points_left.append(corners_left)
             image_points_right.append(corners_right)
 
             print(f"[OK] Stereo pair detected: {filename}")
-
         else:
             print(f"[SKIP] Chessboard not found in pair: {filename}")
 
-    # Validate detected pairs
     if len(object_points_list) < 3:
         raise ValueError(
             "Not enough valid stereo pairs. "
@@ -148,7 +125,6 @@ def calibrate_stereo(
         f"{len(object_points_list)} image pairs..."
     )
 
-    # Set calibration criteria
     criteria = (
         cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER,
         100,
@@ -157,7 +133,6 @@ def calibrate_stereo(
 
     flags = cv2.CALIB_FIX_INTRINSIC
 
-    # Perform stereo calibration
     (
         rms_error,
         camera_matrix_left,
@@ -181,50 +156,24 @@ def calibrate_stereo(
         flags=flags
     )
 
-    # Save results
-    output_file.parent.mkdir(
-        parents=True,
-        exist_ok=True
-    )
-
-    np.savez_compressed(
-        output_file,
-        camera_matrix_left=camera_matrix_left,
-        distortion_coefficients_left=dist_coeffs_left,
-        camera_matrix_right=camera_matrix_right,
-        distortion_coefficients_right=dist_coeffs_right,
-        rotation_matrix=rotation_matrix,
-        translation_vector=translation_vector,
-        essential_matrix=essential_matrix,
-        fundamental_matrix=fundamental_matrix,
-        image_size=np.array(image_size),
-        rms_error=rms_error
-    )
-
-    # Display results
     print("\n========== STEREO CALIBRATION RESULTS ==========")
-
     print("\nRotation Matrix (R):")
     print(rotation_matrix)
 
     print("\nTranslation Vector (T) in millimeters:")
     print(translation_vector)
 
-    print("\nEssential Matrix (E):")
-    print(essential_matrix)
-
-    print("\nFundamental Matrix (F):")
-    print(fundamental_matrix)
-
     print(f"\nStereo RMS Error: {rms_error:.4f}")
 
-    print(f"\nResults saved to: {output_file}")
-
     return {
+        "camera_matrix_left": camera_matrix_left,
+        "distortion_left": dist_coeffs_left,
+        "camera_matrix_right": camera_matrix_right,
+        "distortion_right": dist_coeffs_right,
         "rotation_matrix": rotation_matrix,
         "translation_vector": translation_vector,
         "essential_matrix": essential_matrix,
         "fundamental_matrix": fundamental_matrix,
-        "rms_error": rms_error,
-        "image_size": image_size
+        "image_size": image_size,
+        "rms_error": rms_error
     }

@@ -67,7 +67,7 @@ def draw_chessboard(image, corners, found):
 
 
 
-def calibrate_camera(image_dir, output_file):
+def calibrate_camera(image_dir, output_file=None):
     image_dir = Path(image_dir)
     output_file = Path(output_file)
 
@@ -159,10 +159,24 @@ def calibrate_camera(image_dir, output_file):
 
     mean_error = total_error / len(object_points_list)
 
-    output_file.parent.mkdir(
-        parents=True,
-        exist_ok=True
-    )
+    if output_file is not None:
+        output_file = Path(output_file)
+
+        output_file.parent.mkdir(
+            parents=True,
+            exist_ok=True
+        )
+
+        np.savez_compressed(
+            output_file,
+            camera_matrix=camera_matrix,
+            distortion_coefficients=distortion_coefficients,
+            image_size=np.array(image_size),
+            rms_error=rms_error,
+            mean_reprojection_error=mean_error
+        )
+
+        print(f"\nResults saved to: {output_file}")
 
     np.savez_compressed(
         output_file,
@@ -183,8 +197,6 @@ def calibrate_camera(image_dir, output_file):
 
     print(f"\nRMS Reprojection Error: {rms_error:.4f}")
     print(f"Mean Reprojection Error: {mean_error:.4f}")
-
-    print(f"\nResults saved to: {output_file}")
 
     return {
         "camera_matrix": camera_matrix,

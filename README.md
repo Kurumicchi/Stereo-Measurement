@@ -72,29 +72,19 @@ python main.py --video data/videos/recording.mp4 --save-output data/results/meas
 
 ## Kalibrasi Kamera
 
-Sebelum melakukan pengukuran, kamera stereo perlu dikalibrasi menggunakan chessboard yang tersedia di laboratorium.
+Proyek menggunakan satu file kalibrasi stereo dalam format `.npz` yang menyimpan seluruh parameter kamera dan stereo, termasuk camera matrix, distortion coefficients, rotation, translation, rectification maps, dan reprojection matrix.
 
-1. Ambil gambar chessboard menggunakan kamera kiri dan kanan secara terpisah.
-2. Ambil pasangan gambar chessboard yang tersinkronisasi untuk kalibrasi stereo.
-3. Simpan gambar pada folder masing-masing di `data/calibration_images/`.
-4. Sesuaikan ukuran chessboard dan ukuran kotak pada `config.py`.
-5. Jalankan proses kalibrasi:
+File kalibrasi disimpan pada:
 
-```bash
-python run_calibration.py
+```text
+data/calibration_results/stereo_calibration.npz
 ```
-
-Hasil kalibrasi akan disimpan pada folder `data/calibration_results/`.
-
-Untuk melihat hasil rectification, jalankan:
-
-```bash
-python main.py --video data/videos/recording.mp4 --show-rectification
-```
-
-Fitur-fitur yang bersesuaian pada gambar kiri dan kanan seharusnya memiliki posisi vertikal yang kurang lebih sama setelah proses rectification.
 
 ## Evaluation
+
+<p align="center">
+    <img src="data\results\result.png" width="600">
+</p>
 
 Hasil pengukuran dapat dibandingkan dengan ukuran sebenarnya menggunakan penggaris atau meteran.
 

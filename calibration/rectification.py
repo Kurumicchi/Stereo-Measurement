@@ -20,18 +20,18 @@ def normalize_translation(translation, unit):
 
 def load_stereo_calibration(calibration_file):
     calibration_file = Path(calibration_file)
-    if calibration_file.suffix == ".npz":
+
+    if calibration_file.suffix.lower() == ".npz":
         with np.load(calibration_file) as data:
             calibration = {
-                "camera_matrix_left": data["camera_matrix_left"].copy(),
-                "distortion_left": data["distortion_coefficients_left"].copy(),
-                "camera_matrix_right": data["camera_matrix_right"].copy(),
-                "distortion_right": data["distortion_coefficients_right"].copy(),
-                "rotation_matrix": data["rotation_matrix"].copy(),
-                "translation_vector": data["translation_vector"].copy(),
-                "image_size": tuple(data["image_size"].tolist())
+                "camera_matrix_left": data["K_l"].copy(),
+                "distortion_left": data["dist_l"].copy(),
+                "camera_matrix_right": data["K_r"].copy(),
+                "distortion_right": data["dist_r"].copy(),
+                "rotation_matrix": data["R"].copy(),
+                "translation_vector": data["T"].copy(),
+                "image_size": tuple(data["img_size"].tolist())
             }
-
 
     elif calibration_file.suffix.lower() in (".yaml", ".yml"):
         fs = cv2.FileStorage(
@@ -62,33 +62,28 @@ def load_stereo_calibration(calibration_file):
         finally:
             fs.release()
 
-        if any(value is None for value in calibration.values()):
-            raise ValueError("Invalid or incomplete calibration file.")
-
-
     else:
         raise ValueError("Unsupported calibration file format.")
+
+    if any(value is None for value in calibration.values()):
+        raise ValueError("Invalid or incomplete calibration file.")
 
     return calibration
 
 
+
 def generate_rectification_maps(
-    calibration_file=STEREO_CALIBRATION_FILE,
-    output_file=RECTIFICATION_FILE,
-    alpha=0.0,
-    translation_unit=None
+    calibration,
+    output_file=STEREO_CALIBRATION_FILE,
+    alpha=0.0
 ):
-    calibration = load_stereo_calibration(calibration_file)
+    image_size = calibration["image_size"]
 
-    if translation_unit is None:
-        raise ValueError("Translation unit must be specified.")
-
+    # Chessboard object points are measured in millimeters.
     translation_mm = normalize_translation(
         calibration["translation_vector"],
-        translation_unit
+        "mm"
     )
-
-    image_size = calibration["image_size"]
 
     R1, R2, P1, P2, Q, roi1, roi2 = cv2.stereoRectify(
         calibration["camera_matrix_left"],
@@ -123,24 +118,39 @@ def generate_rectification_maps(
     output_file = Path(output_file)
     output_file.parent.mkdir(parents=True, exist_ok=True)
 
+    # Save everything into one unified archive.
     np.savez_compressed(
         output_file,
-        map_left_x=map_left_x,
-        map_left_y=map_left_y,
-        map_right_x=map_right_x,
-        map_right_y=map_right_y,
-        R1=R1,
-        R2=R2,
-        P1=P1,
-        P2=P2,
+
+        # Camera parameters
+        K_l=calibration["camera_matrix_left"],
+        dist_l=calibration["distortion_left"],
+        K_r=calibration["camera_matrix_right"],
+        dist_r=calibration["distortion_right"],
+
+        # Stereo parameters
+        R=calibration["rotation_matrix"],
+        T=translation_mm,
+
+        # Rectification maps
+        map_l_x=map_left_x,
+        map_l_y=map_left_y,
+        map_r_x=map_right_x,
+        map_r_y=map_right_y,
+
+        # 3D reconstruction
         Q=Q,
-        roi1=np.array(roi1),
-        roi2=np.array(roi2),
-        image_size=np.array(image_size)
+
+        # Additional metadata
+        img_size=np.array(image_size),
+        roi_l=np.array(roi1),
+        roi_r=np.array(roi2)
     )
 
-    print("Rectification maps generated successfully.")
-    print(f"Saved to: {output_file}")
+    print("\n========== RECTIFICATION RESULTS ==========")
+    print("[PASS] Rectification maps generated")
+    print("[PASS] Reprojection matrix generated")
+    print(f"[PASS] Unified calibration saved to: {output_file}")
 
     return {
         "map_left_x": map_left_x,
@@ -152,16 +162,17 @@ def generate_rectification_maps(
     }
 
 
+
 def rectify_image_pair(left_image, right_image, rectification_file=RECTIFICATION_FILE):
     if left_image is None or right_image is None:
         raise ValueError("One or both input images could not be read.")
 
     with np.load(rectification_file) as data:
-        map_left_x = data["map_left_x"]
-        map_left_y = data["map_left_y"]
-        map_right_x = data["map_right_x"]
-        map_right_y = data["map_right_y"]
-        image_size = tuple(data["image_size"].tolist())
+        map_left_x = data["map_l_x"]
+        map_left_y = data["map_l_y"]
+        map_right_x = data["map_r_x"]
+        map_right_y = data["map_r_y"]
+        image_size = tuple(data["img_size"].tolist())
 
     expected_width, expected_height = image_size
 

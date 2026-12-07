@@ -59,8 +59,10 @@ def read_stereo_pair(left_cap, right_cap, source_mode):
     return left, right
 
 
+
 def select_measurement_regions(left_image):
-    print("\\nSelect the PERSON region, then press ENTER or SPACE.")
+    print("\nSelect the PERSON region, then press ENTER or SPACE.")
+
     person = cv2.selectROI(
         "Select PERSON - press ENTER to confirm",
         left_image,
@@ -69,7 +71,14 @@ def select_measurement_regions(left_image):
     )
     cv2.destroyWindow("Select PERSON - press ENTER to confirm")
 
+    person = tuple(map(int, person))
+
+    if person[2] <= 0 or person[3] <= 0:
+        print("Person selection cancelled.")
+        return None
+
     print("Select the OBJECT region, then press ENTER or SPACE.")
+
     obj = cv2.selectROI(
         "Select OBJECT - press ENTER to confirm",
         left_image,
@@ -78,15 +87,16 @@ def select_measurement_regions(left_image):
     )
     cv2.destroyWindow("Select OBJECT - press ENTER to confirm")
 
-    person = tuple(map(int, person))
     obj = tuple(map(int, obj))
 
-    if person[2] <= 0 or person[3] <= 0:
-        raise ValueError("Person ROI selection was cancelled or empty.")
     if obj[2] <= 0 or obj[3] <= 0:
-        raise ValueError("Object ROI selection was cancelled or empty.")
+        print("Object selection cancelled.")
+        return None
+
+    print("Both regions selected successfully!")
 
     return person, obj
+
 
 
 def crop_3d_region(points_3d, bbox):
@@ -116,17 +126,19 @@ def draw_measurement(frame, bbox, label, result, color):
     )
 
 
+
 def main():
     parser = argparse.ArgumentParser(
         description="Measure a person and a held object using stereo video."
     )
     parser.add_argument("--video", help="One side-by-side stereo video.")
-    parser.add_argument("--left-video", help="Left camera video (use with --right-video).")
-    parser.add_argument("--right-video", help="Right camera video (use with --left-video).")
+    parser.add_argument("--left-video", help="Left camera video.")
+    parser.add_argument("--right-video", help="Right camera video.")
+
     parser.add_argument(
         "--rectification",
         default=str(RECTIFICATION_FILE),
-        help="Path to your own rectification_maps.npz."
+        help="Path to the unified stereo calibration archive."
     )
     parser.add_argument(
         "--save-output",
@@ -138,137 +150,292 @@ def main():
         action="store_true",
         help="Show rectified stereo images with horizontal guide lines."
     )
+
     args = parser.parse_args()
 
     if bool(args.video) == bool(args.left_video or args.right_video):
         parser.error("Choose --video OR the pair --left-video and --right-video.")
+
     if bool(args.left_video) != bool(args.right_video):
         parser.error("Both --left-video and --right-video are required together.")
 
     rectification_file = Path(args.rectification)
+
     if not rectification_file.exists():
         raise FileNotFoundError(
-            f"Rectification file not found: {rectification_file}\\n"
-            "Run your own camera/stereo calibration and rectification first."
+            f"Rectification file not found: {rectification_file}"
         )
 
     left_cap, right_cap, source_mode = open_stereo_sources(args)
     writer = None
 
+    person_roi = None
+    object_roi = None
+    frame_index = 0
+    paused = False
+
     try:
         left_raw, right_raw = read_stereo_pair(
             left_cap, right_cap, source_mode
         )
+
         if left_raw is None:
             raise RuntimeError("The input video contains no readable frames.")
 
-        left_rect, right_rect = rectify_image_pair(
+        current_left, current_right = rectify_image_pair(
             left_raw, right_raw, rectification_file
         )
 
         if args.show_rectification:
-            preview = create_rectification_preview(left_rect, right_rect)
-            cv2.imshow("Rectification check - corresponding points should align by row", preview)
-            cv2.waitKey(0)
-            cv2.destroyWindow(
-                "Rectification check - corresponding points should align by row"
+            preview = create_rectification_preview(
+                current_left, current_right
             )
+            cv2.imshow("Rectification check", preview)
+            cv2.waitKey(0)
+            cv2.destroyWindow("Rectification check")
 
-        person_roi, object_roi = select_measurement_regions(left_rect)
+        fps = left_cap.get(cv2.CAP_PROP_FPS)
 
-        frame_index = 0
-        current_pair = (left_rect, right_rect)
+        if not np.isfinite(fps) or fps <= 0:
+            fps = 25.0
 
-        while current_pair[0] is not None:
-            left_rect, right_rect = current_pair
+        frame_delay = max(1, int(1000 / fps))
 
-            disparity = compute_disparity(left_rect, right_rect)
-            points_3d = reproject_to_3d(disparity, rectification_file)
+        last_disparity_view = None
 
-            display = left_rect.copy()
-            try:
-                person_result = measure_region(
-                    crop_3d_region(points_3d, person_roi)
-                )
-                object_result = measure_region(
-                    crop_3d_region(points_3d, object_roi)
-                )
+        print("\n========== STEREO MEASUREMENT ==========")
+        print("SPACE : Pause / Resume")
+        print("S     : Select person and object")
+        print("R     : Reset selections")
+        print("Q/ESC : Quit")
+        print("========================================\n")
 
-                draw_measurement(
-                    display, person_roi, "PERSON", person_result, (0, 255, 0)
-                )
-                draw_measurement(
-                    display, object_roi, "OBJECT", object_result, (255, 150, 0)
-                )
+        while True:
 
-                cv2.putText(
-                    display,
-                    f"Person depth: {person_result['depth_cm']:.1f} cm",
-                    (15, 28), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (0, 255, 255), 2
-                )
-                cv2.putText(
-                    display,
-                    f"Object depth: {object_result['depth_cm']:.1f} cm",
-                    (15, 55), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (0, 255, 255), 2
-                )
+            # --------------------------------------------------
+            # PAUSED MODE
+            # --------------------------------------------------
+            if paused:
+                display = current_left.copy()
 
-                print(
-                    f"Frame {frame_index}: "
-                    f"person height={person_result['y_cm']:.2f} cm, "
-                    f"person distance={person_result['depth_cm']:.2f} cm, "
-                    f"object X/Y/Z={object_result['x_cm']:.2f}/"
-                    f"{object_result['y_cm']:.2f}/{object_result['z_cm']:.2f} cm"
-                )
-
-            except ValueError as error:
-                cv2.putText(
-                    display,
-                    "Measurement unavailable - check ROI/disparity",
-                    (15, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 255), 2
-                )
-                print(f"Frame {frame_index}: measurement unavailable: {error}")
-
-            disparity_view = normalize_disparity(disparity)
-            cv2.imshow("Stereo measurement", display)
-            cv2.imshow("Disparity", disparity_view)
-
-            if args.save_output:
-                if writer is None:
-                    output_path = Path(args.save_output)
-                    output_path.parent.mkdir(parents=True, exist_ok=True)
-                    fps = left_cap.get(cv2.CAP_PROP_FPS)
-                    if source_mode == "separate":
-                        fps = left_cap.get(cv2.CAP_PROP_FPS)
-                    if not np.isfinite(fps) or fps <= 0:
-                        fps = 25.0
-                    fourcc = cv2.VideoWriter_fourcc(*"mp4v")
-                    writer = cv2.VideoWriter(
-                        str(output_path), fourcc, fps,
-                        (display.shape[1], display.shape[0])
+                if person_roi is not None:
+                    x, y, w, h = person_roi
+                    cv2.rectangle(
+                        display, (x, y), (x + w, y + h),
+                        (0, 255, 0), 2
                     )
-                    if not writer.isOpened():
-                        raise RuntimeError(f"Could not create output video: {output_path}")
-                writer.write(display)
+                    cv2.putText(
+                        display, "PERSON",
+                        (x, max(20, y - 10)),
+                        cv2.FONT_HERSHEY_SIMPLEX,
+                        0.65, (0, 255, 0), 2
+                    )
 
-            key = cv2.waitKey(1) & 0xFF
+                if object_roi is not None:
+                    x, y, w, h = object_roi
+                    cv2.rectangle(
+                        display, (x, y), (x + w, y + h),
+                        (255, 150, 0), 2
+                    )
+                    cv2.putText(
+                        display, "OBJECT",
+                        (x, max(20, y - 10)),
+                        cv2.FONT_HERSHEY_SIMPLEX,
+                        0.65, (255, 150, 0), 2
+                    )
+
+                cv2.putText(
+                    display,
+                    "PAUSED - SPACE to resume | S to select | R to reset",
+                    (15, 30),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    0.55, (0, 255, 255), 2
+                )
+
+                cv2.imshow("Stereo measurement", display)
+
+                if last_disparity_view is not None:
+                    cv2.imshow("Disparity", last_disparity_view)
+
+                key = cv2.waitKey(30) & 0xFF
+
+            # --------------------------------------------------
+            # PLAYING MODE
+            # --------------------------------------------------
+            else:
+                disparity = compute_disparity(
+                    current_left, current_right
+                )
+
+                points_3d = reproject_to_3d(
+                    disparity, rectification_file
+                )
+
+                display = current_left.copy()
+
+                if person_roi is not None and object_roi is not None:
+                    try:
+                        person_result = measure_region(
+                            crop_3d_region(points_3d, person_roi)
+                        )
+
+                        object_result = measure_region(
+                            crop_3d_region(points_3d, object_roi)
+                        )
+
+                        draw_measurement(
+                            display,
+                            person_roi,
+                            "PERSON",
+                            person_result,
+                            (0, 255, 0)
+                        )
+
+                        draw_measurement(
+                            display,
+                            object_roi,
+                            "OBJECT",
+                            object_result,
+                            (255, 150, 0)
+                        )
+
+                        cv2.putText(
+                            display,
+                            f"Person depth: {person_result['depth_cm']:.1f} cm",
+                            (15, 28),
+                            cv2.FONT_HERSHEY_SIMPLEX,
+                            0.65, (0, 255, 255), 2
+                        )
+
+                        cv2.putText(
+                            display,
+                            f"Object depth: {object_result['depth_cm']:.1f} cm",
+                            (15, 55),
+                            cv2.FONT_HERSHEY_SIMPLEX,
+                            0.65, (0, 255, 255), 2
+                        )
+
+                        print(
+                            f"Frame {frame_index}: "
+                            f"person height={person_result['y_cm']:.2f} cm, "
+                            f"person distance={person_result['depth_cm']:.2f} cm, "
+                            f"object X/Y/Z="
+                            f"{object_result['x_cm']:.2f}/"
+                            f"{object_result['y_cm']:.2f}/"
+                            f"{object_result['z_cm']:.2f} cm"
+                        )
+
+                    except ValueError as error:
+                        cv2.putText(
+                            display,
+                            "Measurement unavailable",
+                            (15, 30),
+                            cv2.FONT_HERSHEY_SIMPLEX,
+                            0.6, (0, 0, 255), 2
+                        )
+                        print(
+                            f"Frame {frame_index}: "
+                            f"measurement unavailable: {error}"
+                        )
+
+                else:
+                    cv2.putText(
+                        display,
+                        "Press S to select person and object",
+                        (15, 30),
+                        cv2.FONT_HERSHEY_SIMPLEX,
+                        0.65, (0, 255, 255), 2
+                    )
+
+                last_disparity_view = normalize_disparity(disparity)
+
+                cv2.imshow("Stereo measurement", display)
+                cv2.imshow("Disparity", last_disparity_view)
+
+                if args.save_output:
+                    if writer is None:
+                        output_path = Path(args.save_output)
+                        output_path.parent.mkdir(
+                            parents=True, exist_ok=True
+                        )
+
+                        fourcc = cv2.VideoWriter_fourcc(*"mp4v")
+
+                        writer = cv2.VideoWriter(
+                            str(output_path),
+                            fourcc,
+                            fps,
+                            (display.shape[1], display.shape[0])
+                        )
+
+                        if not writer.isOpened():
+                            raise RuntimeError(
+                                f"Could not create output video: {output_path}"
+                            )
+
+                    writer.write(display)
+
+                key = cv2.waitKey(frame_delay) & 0xFF
+
+            # --------------------------------------------------
+            # KEYBOARD CONTROLS
+            # --------------------------------------------------
+
             if key in (ord("q"), 27):
                 break
 
-            current_pair = read_stereo_pair(
-                left_cap, right_cap, source_mode
-            )
-            if current_pair[0] is not None:
-                current_pair = rectify_image_pair(
-                    current_pair[0], current_pair[1], rectification_file
+            elif key == ord(" "):
+                paused = not paused
+
+                if paused:
+                    print("Video paused.")
+                else:
+                    print("Video resumed.")
+
+            elif key == ord("s"):
+                paused = True
+
+                print("\nSelection mode activated.")
+
+                selected = select_measurement_regions(current_left)
+
+                if selected is not None:
+                    person_roi, object_roi = selected
+                    print("Selections updated!")
+
+            elif key == ord("r"):
+                person_roi = None
+                object_roi = None
+                print("Selections cleared.")
+
+            # --------------------------------------------------
+            # READ NEXT FRAME ONLY WHEN PLAYING
+            # --------------------------------------------------
+
+            if not paused:
+                left_raw, right_raw = read_stereo_pair(
+                    left_cap, right_cap, source_mode
                 )
-            frame_index += 1
+
+                if left_raw is None:
+                    print("End of video.")
+                    break
+
+                current_left, current_right = rectify_image_pair(
+                    left_raw, right_raw, rectification_file
+                )
+
+                frame_index += 1
 
     finally:
         left_cap.release()
+
         if right_cap is not None:
             right_cap.release()
+
         if writer is not None:
             writer.release()
+
         cv2.destroyAllWindows()
 
 
