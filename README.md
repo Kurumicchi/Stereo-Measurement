@@ -8,6 +8,10 @@ Area tubuh dan objek dipilih secara manual menggunakan OpenCV `selectROI()`. Has
 
 Proyek tugas mata kuliah Computer Vision dan Image Processing.
 
+## Link Demo
+
+https://drive.google.com/file/d/1Pc7TCXzMIqIK_BTiWgiRd_kl5J_jkdlV/view?usp=drive_link
+
 ## Konten
 
 * `main.py` — aplikasi utama: pemrosesan video stereo, pemilihan ROI, perhitungan disparity, dan pengukuran.
